@@ -183,8 +183,8 @@ Logical simulation can be executed by the following command: `stack build && sta
 |:------|:---|:---|
 | 0     | 0  | 1  |
 | 1     | 1  | 2  |
-| 2     | 3  | 3  |
-| 3     | 4  | 4  |
+| 2     | 2  | 3  |
+| 3     | 3  | 4  |
 
 
 ## Transport triggered at compile time
