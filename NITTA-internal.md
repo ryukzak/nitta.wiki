@@ -225,3 +225,184 @@ After that, we will receive something like you can see the table. In the next se
 | 5  |                              |                       | ″             |               | Out                |               | ″        |
 | 6  | `x2#1`: Accum -> Fram        | Target `x2#1`         | Write 1       | Source `x2#1` | Nop                |               | ″        |
 | 7  |                              |                       | Nop           |               | ″                  |               | ″        |
+
+## Synthesis process
+What do we need for a target processor synthesis, including software and hardware?
+
+We need as input data:
+
+- **algorithm** in intermediate representation with all knows functions;
+- **microarchitecture** of the target processor, which includes all necessary process units and bus configurations (this item is temporal input data; in the long term should be part of synthesis results).
+
+We need as part of our synthesis tool:
+
+- Some kind of **target system model** sufficient for:
+    - understanding what functions can be executed;
+    - what control signals sequence required to do that (software);
+    - how to use and, if necessary, generate hardware implementation.
+- **Synthesis method** should be directly implemented as part of the synthesis tool. It should allow schedule or synthesize the target computational process description.
+- **Target system generator**, which allows generating target project files from the target system model.
+- **UI interface** or **debugger**, which allows our users to inspect the synthesis process or make it in a semiautomated manner.
+**Verification subsystems**, which allows our user to do a functional simulation of the algorithm and compare expected behavior with logical simulation on RTL level.
+
+
+### Target system model
+One of the features of NITTA is the complex behavior of process units. It means that we are not able to use a simple solution like an equation system. We need something more complicated and build for that imitational model of the target system, which can report to the synthesis method what it can do and apply selected decisions step by step.
+
+```text  
+                            /-------------------------------------------\   
+                            V                                           |
+I'm the              What can you do?                                   |
+ Method      ------------------------------->  +-----+                  |
+        O            Possible options          |\\\\\| I'm the          |
+      /\ /\  <-------------------------------  |\\\\\| target           |
+        V           Execute my decision!       |\\\\\| model            |
+             ------------------------------->  +-----+                  |
+                            |                                           |
+                            |                   repeat                  |
+                            \-------------------------------------------/ 
+```
+
+Target system model includes (see: `NITTA.Model.TargetSystem`):
+
+- dataflow graph or intermediate algorithm representation (we need it because the algorithm can be changed during a synthesis process);
+- computational unit model (processor microarchitecture, including processor units and network).
+
+We already said all that we need about dataflow graphs, so we focus on a computational unit model. We will describe it bottom-up: processor unit model, network unit model.
+
+
+#### Processor unit model
+The main aim of a processor unit model is to teach NITTA how to use the processor unit. For that, we make an imitation model for each PU. Interaction with that model allows getting all that we need to know. Interaction implemented in dialog form. Let see it in simplified form on the `Accum` example:
+
+"Hi, fresh Accum model. Can you execute `loop` function?" the synthesis method asks.
+
+"No," the Accum model says.
+
+"Can you execute `const` function?"
+
+"No."
+
+"Can you execute `x1#2 + 1#0 = x2#1`?"
+
+"I afraid you don't ask it. Yes. Here is my new state, where I bounded the function and prepared to its execution."
+
+"Good, I agree," the method says because it doesn't have any alternative. "What can you do from a transport point?"
+
+"Only two options: 1) I can be a target for `x1#2`; 2) I can be a target for `1#0`. What would you like to select?"
+
+"Okey, let be a target for `x1#2`." Of course, the synthesis method can make a different decision too.
+
+"Ok. Here is my new state where I scheduled my computational process for receiving `x1#2` from the value bus."
+
+"Good, I agree. What can you do from a transport point of view?"
+
+"Only one option: I can be a target for `1#0`. What would you like?"
+
+"Okey, let be a target for `1#0`."
+
+"Ok. Here is my new state where I scheduled my computational process for receiving `1#0` from the value bus and sum it with the previous one after a short delay."
+
+"Good. What can you do from a transport point of view?"
+
+"Only one option: I can be a source for `x2#1`. What would you like?"
+
+"Great. Let be a source for `x2#1`."
+
+"Ok. Here is my new state where I scheduled my computational process for sending `x2#1` to the value bus."
+
+"Excellent. What can you do?"
+
+"Nothing," the model says and squeezes its shoulder.
+
+"I think we are done. Can I see your computational process description?"
+
+"Of course, you can see it in my column in the table above. Also, you can see the full description of my computational process, where I note all that I do and mark vertical relations:"
+
+```console
+$ stack build --fast nitta:nitta && stack exec nitta -- -t=fx32.32 examples/counter.lua -p=8080
+[NOTICE : NITTA.UI] Running NITTA server at http://localhost:8080 ...
+```
+
+```console
+# Process steps:
+$ http get localhost:8080/node/-3-4-3-2-0-1-0-0/microarchitecture/accum/process | jq '.steps[] | "\(.pID), \(.pDesc)"'
+"6, Intermediate: +x1#0 +1@const#0 = x2#0;"
+"5, Instruction: Out"
+"4, Endpoint: Source x2#0"
+"3, Instruction: Load False"
+"2, Endpoint: Target 1@const#0"
+"1, Instruction: ResetAndLoad False"
+"0, Endpoint: Target x1#0"
+```
+
+```console
+# Vertical relationships
+$ http get localhost:8080/node/-3-4-3-2-0-1-0-0/microarchitecture/accum/process | jq '.relations[] | "up: \(.[0]), down: \(.[1])"'
+"up: 6, down: 4"
+"up: 6, down: 2"
+"up: 6, down: 0"
+"up: 4, down: 5"
+"up: 2, down: 3"
+"up: 0, down: 1"
+```
+
+"And a little explanation about vertical relationships," the model says, "When I was scheduling my computational process, I note all that I know about my activities. For example, when you order me to be an `x2#0` source (4), I schedule instruction `Out` (5) for it. The endpoint role and the instruction are placed on a different computational process level, so I mark their relationship (6 and 4, 2, 0). Also, I mark the relationship between the intermediate level (function) and all my endpoint roles. Am I not a good and pedantic model?"
+
+Let stop that role game and return to the normal style. It is the correct description of the synthesis method's internal process on the conceptual level. Of course, a real interaction with a model much more complicated: 
+
+- more questions;
+- more type of questions (we call it problems, see: `NITTA.Model.Problems`);
+a lot of timing information (time constrains for options and intervals for decisions);
+the question sequence is not straightforward (we can bound function, schedule it, and bound another one);
+- restriction on transport sequences;
+- etc.
+
+All of them can be test by your self inside REPL. For more detail, look at `NITTA.Model.ProcessorUnits.Multiplier` and try it.
+
+
+#### Network unit model
+A network unit model is very similar to a processor unit model. It can answer the following questions:
+
+1. What processor unit can evaluate the function?
+
+   It is a simple merge of all positive answers from processor units. E.g., we have two fram PU (`fram1` and `fram2`) in the network and want to bind the `Loop` function. Both PU answer that they can evaluate the function. On the network level, that means we have two options: `Bind Loop fram1` and `Bind Loop fram2` for selection. For more details, see: `NITTA.Model.Problems.Bind`.
+
+2. What value can be transferred by the network, or, more correctly, what variables with the same value can be transferred?
+
+   This is works a little bit more complicated. The model collects all information about data transfers from processor units and finds an intersection between possible sources and targets. If something matches - we have an option about data transfers by the network. E.g., `fram` can be a source of `x1#1` and `x1#2`, `accum` can be a target of `x1#2`, and `spi` can be a target of `x1#1`, so we can have the following transfer options (for more details see `NITTA.Model.Problems.Dataflow`):
+   
+   - `Fram -> { SPI }`;
+   - `Fram -> { Accum }`;
+   - `Fram -> { SPI, Accum }`.
+
+3. Refactoring, which allows us to change an algorithm for different purposes. We return to that question later.
+
+You can see dialog between synthesis method and network unit model by UI. For that, you need to run NITTA with UI, select the `Subforest` menu and see what options are provided and make a decision by yourself.
+
+#### Multi-network unit model
+Not implemented.
+
+#### Refactoring
+Previously, we speak about unit model decisions, but we have refactoring, which causes both the dataflow graph and the unit model. Usually, how it works depends on a refactoring type and includes:
+
+- what part of the target system model recognize refactoring necessities;
+- how unit models change (if necessary) after the synthesis method makes the decision.
+
+Let see what happens when we break the `Loop` function into `LoopIn` and `LoopOut.` It happens in few steps:
+
+- The `Loop` function was bounded to `fram` and the specific memory cell inside it. The function can not be evaluated (be a source or a target for related values).
+- The `fram` model recognizes the possibility of `BreakLoop` refactoring and informs the synthesis method about it.
+- The synthesis method decides to break that function, after that:
+  - The TargetSystem model receive the order and resend it to:
+    - Dataflow graph, which replace `Loop` function with `LoopIn` and `LoopOut` functions.
+    - Network model resends it to `fram` model, which already knows about the `Loop` function.
+      - `fram` model marks the specific memory cell that `Loop` was broken into two parts. After that, the model can provide options about related values sending or receiving.
+- The TargetSystem model contains a new state, where the `Loop` function was broken.
+
+You can touch `BreakLoop` and another refactoring by your self in our user interface. For another refactoring see: `NITTA.Model.Problems.Refactor`.
+
+
+### Synthesis tree
+
+### Synthesis tree exploration
+
