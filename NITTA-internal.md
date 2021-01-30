@@ -402,7 +402,42 @@ Let see what happens when we break the `Loop` function into `LoopIn` and `LoopOu
 You can touch `BreakLoop` and another refactoring by your self in our user interface. For another refactoring see: `NITTA.Model.Problems.Refactor`.
 
 
-### Synthesis tree
+### Synthesis process
+As we early say, the synthesis method works with the target system model in dialog form. If we continue this metaphor, you can imagine a synthesis process like a dialog tree in game dev (but it is a real tree, not a graph). The dialog started with the target system model, where all functions from the dataflow graph bounded to the computational unit (network unit model).
 
-### Synthesis tree exploration
+After that, we will start the dialog. In it, we can step back any time and select another reply option. Each node of our tree represented the target system model state, and edges between them represent our replies (order or synthesis decision). Selected replies define our future options (some dialog thread ends successfully, some fails).
 
+Let see the dialog thread for the `counter.lua` example:
+
+```console
+# Here we request all nodes from the root to the specific node. -3-4-3-2-0-1-0-0 - synthesis node id of the leaf.
+$ http get localhost:8080/node/-3-4-3-2-0-1-0-0/rootPath | jq  -r '.[].decision | "\(.)"'
+{"function":{"fvHistory":[],"fvFun":"const(1.000000) = 1@const#0"},"tag":"BindDecisionView","pu":"fram1"}
+{"function":{"fvHistory":[],"fvFun":"Loop (X 0.000000) (O [x1#0,x1#1]) (I x2#0)"},"tag":"BindDecisionView","pu":"fram1"}
+{"tag":"BreakLoopView","value":"0.000000","input":"x2#0","outputs":["x1#0","x1#1"]}
+{"function":{"fvHistory":[],"fvFun":"x1#0 + 1@const#0 = x2#0"},"tag":"BindDecisionView","pu":"accum"}
+{"function":{"fvHistory":[],"fvFun":"send(x1#1)"},"tag":"BindDecisionView","pu":"spi"}
+{"tag":"DataflowDecisionView","targets":{"x1#0":["accum",[1,1]],"x1#1":["spi",[1,1]]},"source":"fram1"}
+{"tag":"DataflowDecisionView","targets":{"1@const#0":["accum",[3,3]]},"source":"fram1"}
+{"tag":"DataflowDecisionView","targets":{"x2#0":["fram1",[6,6]]},"source":"accum"}
+```
+
+As you can see, in 1-3 lines, we bound and prepare `Loop` and `Const` functions.  In 4-5 lines, we bound `Send` and `+` functions. On the rest lines, we schedule the computational process as a sequence of data transfers by the network. For any node, we can request all available replays:
+
+```console
+$ http get localhost:8080/node/-0-0-2-0-0-1-0-0/subForest | jq ''
+[]
+```
+
+As expected, we don't have any options to say at the leaf node because synthesis process is finished. But early we have:
+
+```console
+$ http get localhost:8080/node/-0-0-2-0/subForest | jq -r '.[] | "\(.sid) \(.decision)"' 
+-0-0-2-0-0 {"function":{"fvHistory":[],"fvFun":"send(x1#1)"},"tag":"BindDecisionView","pu":"spi"}
+-0-0-2-0-1 {"tag":"DataflowDecisionView","targets":{"1@const#0":["accum",[1,1]]},"source":"fram1"}
+-0-0-2-0-2 {"tag":"DataflowDecisionView","targets":{"x1#0":["accum",[1,1]],"x1#1":null},"source":"fram1"}
+```
+
+In this case, the synthesis method can make a decision with different types: binding or dataflow. It is common to mix them during the synthesis process because we don't want to make unnecessary restrictions.
+
+In a more user-friendly way, you can see and try that process inside UI. 
