@@ -1,11 +1,10 @@
-# NITTA internal
-
 This document aims to engage the reader in the NITTA project internal structure. Therefore, we will leave out the motivation part and go straight to the technical details.
 
 The central points in the project:
 
 - target processor architecture;
 - intermediate algorithm representation;
+- transport triggered behavior;
 - synthesis method.
 
 
@@ -13,13 +12,13 @@ The central points in the project:
 
 From the hardware point of view, the target processor looks very simple if we don't consider how processor units work inside and where we get software for it. A target processor contains:
 
-- The control unit provides control signals for all processor units. Stored software does not need any decoder and contains control signals as is (thank you, NISC).
+- The **control unit** provides control signals for all processor units. Stored software does not need any decoder and contains control signals as is (thank you, NISC).
 
-- A set of processor units (PU) allow processing data, including storing and IO.
+- A set of **processor units** (PU) allow processing data, including storing and IO (can be developed by advanced users).
 
-- The `signal bus`, which transfers signals from the control unit to all PUs.
+- The **signal bus**, which transfers control signals from the control unit to all PUs.
 
-- The `value bus`, which includes two components: data and attributes buses.  It is not a real bus on a chip. It is imitation on logical OR (for more detail, see `NITTA.Model.ProcessorUnits`), so when PU is not sending data, it's output should provide zero.
+- The **value bus**, which includes two components: data and attributes buses.  It is not a real bus on a chip. It is imitation on logical OR (for more detail, see `NITTA.Model.ProcessorUnits`), so when PU is not sending data, it's output should provide zero.
 
 - IO ports, which make a link between target processor environment and processor unit with UI.
 
@@ -39,10 +38,10 @@ The specific configuration of PU set and buses we will call **microarchitecture*
                         ^                     ^                    ^
                         |                     |                    |
                         v                     v                    v
-                     [================================================] value bus^1
+                     [================================================] value bus
 ```
 
-Let see how it work on the example: counter. This program executes counter from zero, increases value one time per computational cycle, and sends it by SPI process unit outside of the processor (question about synchronization between computational and data transfer cycles we will consider later).
+Let see how it work on the example: counter. This program executes counter from zero, increases value one time per computational cycle, and sends it by SPI process unit outside of the processor (question about synchronization between computational and data transfer cycles was beyond the scope of this document).
 
 The following code implement counter on Lua:
 
@@ -55,7 +54,7 @@ end
 counter(0)
 ```
 
-Each PU is controlled individually and independently from each other. You can see each PU's microprogram in the following table. Each command is directly mapping to control signals. A hardware decoder is not required.
+Each PU is controlled individually and independently from each other. You can see each PU's microprogram in the following table. Each command is directly mapping to control signals. A hardware decoder is not required (pros: simple hardware and full control over PU without ISA restrictions; cons: big program with low space efficiency).
 
 | PC | Fram          | Accum              | SPI     |
 |:---|:--------------|:-------------------|:--------|
@@ -68,15 +67,10 @@ Each PU is controlled individually and independently from each other. You can se
 | 6  | Write 1       | Nop                | ″       |
 | 7  | Nop           | ″                  | ″       |
 
-All instruction is heavy PU centric and does not have any interpretation outside of the PU context. Instruction is only a readable version of PU control signals. However, that program as a whole can organize the computational process in the entire NITTA processor.
+All instruction is heavy PU centric and does not have any interpretation outside of the PU context. Instruction is only a readable version of PU control signals. However, that program as a whole can organize the computational process in the entire NITTA processor. It works like a Leinniz' monadology, where PU don't know one of each other, but when one writing data, other units will reading data at same moment.
 
-The second part of NI**TTA** architecture is Transport Triggered Architecture, which means that a computational process can be described from a transport point of view. We do it in the next section.
 
-<!-- We have the following points of view: -->
-
-<!-- - an application algorithm representation as a data flow; -->
-<!-- - a processor unit as a source and destination of data transfers; -->
-<!-- - a network as a transport environment. -->
+The second part of NI**TTA** architecture is Transport Triggered Architecture, which means that a computational process can be described from a dataflow point of view. We do it in the next section.
 
 
 ## Intermediate algorithm representation and execution
@@ -85,42 +79,42 @@ Any NITTA program can be represented as a data flow graph (DFG). A DFG represent
 
 During a synthesis process, it can be changed several times for:
 
-- preparing an algorithm to executable form (see `BreakLoop`);
-- an algorithm adaptation for the microarchitecture (see `ResolveDeadLock`);
-- an algorithm optimization for the microarchitecture (see `OptimizaAccum`).
+- preparing an algorithm to executable form (see `NITTA.Model.Problems.Refactor.BreakLoop`);
+- an algorithm adaptation for the microarchitecture (see `NITTA.Model.Problems.Refactor.OptimizeAccum`);
+- an algorithm optimization for the microarchitecture (see `NITTA.Model.Problems.Refactor.ResolveDeadlock`).
 
-Let see how it works (you can see such a graph in NITTA UI in the more rounded form).
+Let see how it works (you can see such graphs in NITTA UI in the more rounded form).
 
 
-### Initial cyclic graph
+### Initial cyclic DFG
 
 Initial DFG is a result of Lua source code translation. Transpiler uses the following rules:
 
-- operators and function call translated to a node in DFG (except function with the `debug` prefix, which used for debugging purpose);
-- all edges represent transferring values between functions (e.g., `x1` value transferred two times: as argument of `send` and as operand of `+`), so we need to create aliases for them in the following `<original-name>#<usage-index>` (in our example: `x1` transforms into `x1#1` and `x1#2`);
-- all constant in the algorithm should be translated in a constant function (like `const(1)` with output `1#1`), multiple usages of constant should be merged (`1#1`, `1#2`...);
-- function arguments should be represented as a `loop` function with the initial value, provided and consumed value at the beginning and end of a computational cycle consequence.
+- operators and function call translated to a node in DFG (except function with the `debug` prefix, which is not synthesizable and used for debugging);
+- all edges represent transferring values between functions (e.g., `x1` value transferred two times: as argument of `send` and as operand of `+`), so we need to create aliases for them in the following style `<original-name>#<usage-index>` (in our example: `x1` transforms into `x1#1` and `x1#2`, `x2` into `x2#1`);
+- all constant in the algorithm should be translated in a constant function (like `const(1)` with output `1#1`), multiple time used of constant should be merged (`1#1`, `1#2`...);
+- function arguments should be represented as a `loop` function with the initial value, provided, and consumed value at the beginning and end of a computational cycle consequence.
 
 ```text
-                /----------------------------------\
-            x2#1|                                  |
-                v                                  |
-+-------------------------+       x1#1  +------+   |
-| loop(x2#1) = x1#1, x1#2 |------+----->| send |   |
-+-------------------------+      |      +------+   |
-                                 |                 |
-                             x1#2|             x2#1|
-                                 |                 |
-                                 v                 |
-          +----------+ 1#1  +-------------------+  |
-          | const(1) |----->| x1#2 + 1#0 = x2#1 |--/
+                /--------------------------------------\
+            x2#1|                                      |
+                v                                      |
++-------------------------+       x1#1  +------+       |
+| loop(x2#1) = x1#1, x1#2 |------+----->| send |       |
++-------------------------+      |      +------+       |
+                                 |                     |
+                             x1#2|                 x2#1|
+                                 |                     |
+                                 v                     |
+          +----------+ 1#1  +-------------------+      |
+          | const(1) |----->| x1#2 + 1#0 = x2#1 |------/
           +----------+      +-------------------+
 ```
 
+Usually, such graphs can not be executed due to cycles.
 
-### Executable acyclic graph
-
-To make DFG executable, we need to break all `loop` functions in the algorithm, make the graph acyclic. Of course, we don't forget the history of our `LoopIn` and `LoopOut` functions.
+### Executable acyclic DFG
+To make DFG executable, we need to break all `loop` functions in the algorithm, make the graph acyclic. Of course, we don't forget the history of our `LoopIn` and `LoopOut` functions. That performing by a `BreakLoop` refactoring (we will return to it later).
 
 The result is represented on the following scheme:
 
@@ -150,7 +144,7 @@ We can describe a process of one computational cycle from the transport point of
 | 6  | `x2#1`: Accum -> Fram        | Target `x2#1`         | Source `x2#1` |               |
 | 7  |                              |                       |               |               |
 
-Right now, you can compare this table and table with PU instructions and see their consistency. PU receives the instruction for performing the necessary computational process from the transport point of view. In the next section, we show how the computational process happens across many cycles. How `Loop` function work.
+Right now, you can compare this table and table with PU instructions and see their consistency. PU receives the instruction for performing the necessary computational process from the dataflow point of view. In the next section, we show how the computational process happens across many cycles. How `Loop` function work.
 
 
 ### Computational process on intermediate level
@@ -175,7 +169,7 @@ A target processor should repeat an algorithm infinite times, and usually, it is
 We show `loopOut` and `loopIn` as the original `Loop` function. It is implemented:
 
 - on intermediate level by metadata;
-- on target processor by PU internal implementation (e.g., in FRAM both parts are bound to the same address).
+- on target processor by PU internal implementation (e.g., in FRAM both parts are bound to the same memory cell).
 
 Logical simulation can be executed by the following command: `stack build && stack exec nitta -- -l examples/counter.lua`.
 
@@ -187,33 +181,33 @@ Logical simulation can be executed by the following command: `stack build && sta
 | 3     | 3  | 4  |
 
 
-## Transport triggered at compile time
+## Transport triggered behavior at compile time
 
-In this section, we will try to connect intermediate algorithm representation and target processor architecture. Before we start, we need to separate compile-time (CT) and run-time (RT) elements for a NITTA processor. All talks about the intermediate level happen on compile time, target processor knows only about hardware and software in the form of control signals (but we show its mnemonics).
+In this section, we will try to connect intermediate algorithm representation and target processor microarchitecture. Before we start, we need to separate compile-time (CT) and run-time (RT) elements of a NITTA computational process. All things about the intermediate level happen on compile time. Target processor knows only about hardware and software in control signals (but we show it by mnemonics).
 
-In the figure, you can see a computational process from the transport point of view, which happens at compile time. You can see computational cycles and states of the value bus on each processor tick. By `*` we represent providing (one or more) or consuming (only one at once) value by PU.
+In the figure, you can see a computational process from the transport point of view, which defines at compile time. You can see computational cycles and states of the value bus on each processor tick. By `*` we represent providing (one or more) or consuming (only one at a tick) value by PU.
 
 ```text
                              Cycle 0                                   Cycle 1
           ][--0----1----2----3----4----5----6----7--][--0----1----2----3----4----5----6----7--][...
-spi out
-fram out           **        *                               **        *
-accum out          ||        |              *                ||        |              *
+spi out:
+fram out:          **        *                               **        *
+accum out:         ||        |              *                ||        |              *
                    ||        |              |                ||        |              |
 value bus:         ||        |              |                ||        |              |
                    ||        |              |                ||        |              |
-accum in:          v|        v              v           x1#1 v|    1#1 v              v
-fram in:      x1#1 *v    1#1 *         x2#1 *                *v        *         x2#1 *
+accum in:          ||        |              |           x1#1 ||    1#1 |              |
+fram in:      x1#1 *|    1#1 *         x2#1 *                *|        *         x2#1 *
 spi in:        x1#2 *                                    x1#2 *
 ```
 
-So, software generation for a NITTA processor looks simple. We need only:
+So, software generation for a NITTA processor looks "simple". We need only:
 
 - modify intermediate algorithm representation;
 - bound functions of intermediate representation to available processor units;
 - scheduling all needed transports within PU and algorithm restrictions.
 
-After that, we will receive something like you can see the table. In the next section, we will try to explain how it happens.
+After that, we will receive something like you can see in the table. In the next section, we will try to explain how it happens.
 
 | PC | Transport (CT)               | Fram (CT)             | Fram (RT)     | Accum (CT)    | Accum (RT)         | SPI (CT)      | SPI (RT) |
 |:---|:-----------------------------|:----------------------|:--------------|:--------------|:-------------------|:--------------|:---------|
@@ -239,18 +233,18 @@ We need as part of our synthesis tool:
 - Some kind of **target system model** sufficient for:
     - understanding what functions can be executed;
     - what control signals sequence required to do that (software);
-    - how to use and, if necessary, generate hardware implementation.
-- **Synthesis method** should be directly implemented as part of the synthesis tool. It should allow schedule or synthesize the target computational process description.
+    - how to use and, if necessary, generate hardware.
+- **Synthesis method** should be directly implemented as part of the synthesis tool. It should allow schedule or synthesize the target computational process description at all levels.
 - **Target system generator**, which allows generating target project files from the target system model.
-- **UI interface** or **debugger**, which allows our users to inspect the synthesis process or make it in a semiautomated manner.
-**Verification subsystems**, which allows our user to do a functional simulation of the algorithm and compare expected behavior with logical simulation on RTL level.
+- **UI interface**, which allows our users to inspect the synthesis process or make it in a semiautomated manner.
+- **Verification subsystems**, which allows our user to do a functional simulation of the algorithm and compare expected behavior with logical simulation on RTL level.
 
 
 ### Target system model
-One of the features of NITTA is the complex behavior of process units. It means that we are not able to use a simple solution like an equation system. We need something more complicated and build for that imitational model of the target system, which can report to the synthesis method what it can do and apply selected decisions step by step.
+One of the features of NITTA is the complex behavior of process units. That means that we cannot use a simple solution like an equation system for describing PU. We need something more complicated and build for that imitational model of the target system, which can report to the synthesis method what it can do and apply selected decisions step by step.
 
-```text  
-                            /-------------------------------------------\   
+```text
+                            /-------------------------------------------\
                             V                                           |
 I'm the              What can you do?                                   |
  Method      ------------------------------->  +-----+                  |
@@ -346,14 +340,14 @@ $ http get localhost:8080/node/-3-4-3-2-0-1-0-0/microarchitecture/accum/process 
 "up: 0, down: 1"
 ```
 
-"And a little explanation about vertical relationships," the model says, "When I was scheduling my computational process, I note all that I know about my activities. For example, when you order me to be an `x2#0` source (4), I schedule instruction `Out` (5) for it. The endpoint role and the instruction are placed on a different computational process level, so I mark their relationship (6 and 4, 2, 0). Also, I mark the relationship between the intermediate level (function) and all my endpoint roles. Am I not a good and pedantic model?"
+"And a little explanation about vertical relationships," the model says, "When I was scheduling my computational process, I note all that I know about my activities. For example, when you order me to be an `x2#0` source (4), I schedule instruction `Out` (5) for it. Also, I mark the relationship between the intermediate level (function) and all my endpoint roles (6 and 4, 2, 0). Am I not a good and pedantic model?"
 
-Let stop that role game and return to the normal style. It is the correct description of the synthesis method's internal process on the conceptual level. Of course, a real interaction with a model much more complicated: 
+Let stop that role game and return to the normal narrative. It is the correct description of the synthesis method's internal process on the conceptual level. Of course, a real interaction with a PU model much more complicated: 
 
 - more questions;
 - more type of questions (we call it problems, see: `NITTA.Model.Problems`);
-a lot of timing information (time constrains for options and intervals for decisions);
-the question sequence is not straightforward (we can bound function, schedule it, and bound another one);
+- a lot of timing information (time constrains for options and intervals for decisions);
+- the question sequence is not straightforward (we can bound function, schedule it, and bound another one);
 - restriction on transport sequences;
 - etc.
 
@@ -363,7 +357,7 @@ All of them can be test by your self inside REPL. For more detail, look at `NITT
 #### Network unit model
 A network unit model is very similar to a processor unit model. It can answer the following questions:
 
-1. What processor unit can evaluate the function?
+1. Which processor unit can evaluate the function?
 
    It is a simple merge of all positive answers from processor units. E.g., we have two fram PU (`fram1` and `fram2`) in the network and want to bind the `Loop` function. Both PU answer that they can evaluate the function. On the network level, that means we have two options: `Bind Loop fram1` and `Bind Loop fram2` for selection. For more details, see: `NITTA.Model.Problems.Bind`.
 
@@ -377,7 +371,7 @@ A network unit model is very similar to a processor unit model. It can answer th
 
 3. Refactoring, which allows us to change an algorithm for different purposes. We return to that question later.
 
-You can see dialog between synthesis method and network unit model by UI. For that, you need to run NITTA with UI, select the `Subforest` menu and see what options are provided and make a decision by yourself.
+with UI, select the `Subforest` in the menu and see what options are provided and make a decision by yourself.
 
 #### Multi-network unit model
 Not implemented.
@@ -388,16 +382,16 @@ Previously, we speak about unit model decisions, but we have refactoring, which 
 - what part of the target system model recognize refactoring necessities;
 - how unit models change (if necessary) after the synthesis method makes the decision.
 
-Let see what happens when we break the `Loop` function into `LoopIn` and `LoopOut.` It happens in few steps:
+Let see what happens when we break the `Loop` function into `LoopOut` and `LoopIn.` It happens in few steps:
 
 - The `Loop` function was bounded to `fram` and the specific memory cell inside it. The function can not be evaluated (be a source or a target for related values).
 - The `fram` model recognizes the possibility of `BreakLoop` refactoring and informs the synthesis method about it.
-- The synthesis method decides to break that function, after that:
-  - The TargetSystem model receive the order and resend it to:
-    - Dataflow graph, which replace `Loop` function with `LoopIn` and `LoopOut` functions.
-    - Network model resends it to `fram` model, which already knows about the `Loop` function.
+- The synthesis method decides to break `Loop` function, after that:
+  - The target system model receive the order and resend it to:
+    - Dataflow graph, which replace `Loop` function with `LoopOut` and `LoopIn` functions.
+    - Network model, which resends it to `fram` model, which already knows about the `Loop` function.
       - `fram` model marks the specific memory cell that `Loop` was broken into two parts. After that, the model can provide options about related values sending or receiving.
-- The TargetSystem model contains a new state, where the `Loop` function was broken.
+- The target system model contains a new state, where the `Loop` function was broken, and related values can be transferred.
 
 You can touch `BreakLoop` and another refactoring by your self in our user interface. For another refactoring see: `NITTA.Model.Problems.Refactor`.
 
@@ -405,16 +399,16 @@ You can touch `BreakLoop` and another refactoring by your self in our user inter
 ### Synthesis process
 As we early say, the synthesis method works with the target system model in dialog form. If we continue this metaphor, you can imagine a synthesis process like a dialog tree in game dev (but it is a real tree, not a graph). The dialog started with the target system model, where all functions from the dataflow graph bounded to the computational unit (network unit model).
 
-After that, we will start the dialog. In it, we can step back any time and select another reply option. Each node of our tree represented the target system model state, and edges between them represent our replies (order or synthesis decision). Selected replies define our future options (some dialog thread ends successfully, some fails).
+After that, we will start the dialog. In it, we can step back any time and select another reply option. Each **node** of our tree represented the target system model state, **edges** between them represent our replies (order or synthesis decision), ** leaves** represent the final stage of the synthesis (successful or failed). Selected replies define our future options.
 
 Let see the dialog thread for the `counter.lua` example:
 
 ```console
 # Here we request all nodes from the root to the specific node. -3-4-3-2-0-1-0-0 - synthesis node id of the leaf.
-$ http get localhost:8080/node/-3-4-3-2-0-1-0-0/rootPath | jq  -r '.[].decision | "\(.)"'
-{"function":{"fvHistory":[],"fvFun":"const(1.000000) = 1@const#0"},"tag":"BindDecisionView","pu":"fram1"}
+http get localhost:8080/node/-2-4-0-0-0-0-0-0/rootPath | jq  -r '.[].decision | "\(.)"'
 {"function":{"fvHistory":[],"fvFun":"Loop (X 0.000000) (O [x1#0,x1#1]) (I x2#0)"},"tag":"BindDecisionView","pu":"fram1"}
 {"tag":"BreakLoopView","value":"0.000000","input":"x2#0","outputs":["x1#0","x1#1"]}
+{"function":{"fvHistory":[],"fvFun":"const(1.000000) = 1@const#0"},"tag":"BindDecisionView","pu":"fram1"}
 {"function":{"fvHistory":[],"fvFun":"x1#0 + 1@const#0 = x2#0"},"tag":"BindDecisionView","pu":"accum"}
 {"function":{"fvHistory":[],"fvFun":"send(x1#1)"},"tag":"BindDecisionView","pu":"spi"}
 {"tag":"DataflowDecisionView","targets":{"x1#0":["accum",[1,1]],"x1#1":["spi",[1,1]]},"source":"fram1"}
@@ -422,20 +416,20 @@ $ http get localhost:8080/node/-3-4-3-2-0-1-0-0/rootPath | jq  -r '.[].decision 
 {"tag":"DataflowDecisionView","targets":{"x2#0":["fram1",[6,6]]},"source":"accum"}
 ```
 
-As you can see, in 1-3 lines, we bound and prepare `Loop` and `Const` functions.  In 4-5 lines, we bound `Send` and `+` functions. On the rest lines, we schedule the computational process as a sequence of data transfers by the network. For any node, we can request all available replays:
+As you can see, in 1-2 lines, we bound and prepare the `Loop` function.  In 3-5 lines, we bound `Constant`, `+` and `Send` functions. On the rest lines, we schedule the computational process as a sequence of data transfers by the network. For any node, we can request all available replays:
 
 ```console
-$ http get localhost:8080/node/-0-0-2-0-0-1-0-0/subForest | jq ''
+$ http get localhost:8080/node/-2-4-0-0-0-0-0-0/subForest | jq ''
 []
 ```
 
-As expected, we don't have any options to say at the leaf node because synthesis process is finished. But early we have:
+As expected, we don't have any options to say at the leaf node because the synthesis process is finished. But early (after four decisions), we have:
 
 ```console
-$ http get localhost:8080/node/-0-0-2-0/subForest | jq -r '.[] | "\(.sid) \(.decision)"' 
--0-0-2-0-0 {"function":{"fvHistory":[],"fvFun":"send(x1#1)"},"tag":"BindDecisionView","pu":"spi"}
--0-0-2-0-1 {"tag":"DataflowDecisionView","targets":{"1@const#0":["accum",[1,1]]},"source":"fram1"}
--0-0-2-0-2 {"tag":"DataflowDecisionView","targets":{"x1#0":["accum",[1,1]],"x1#1":null},"source":"fram1"}
+$ http get localhost:8080/node/-2-4-0-0/subForest | jq  -r '.[].decision | "\(.)"' 
+{"function":{"fvHistory":[],"fvFun":"send(x1#1)"},"tag":"BindDecisionView","pu":"spi"}
+{"tag":"DataflowDecisionView","targets":{"x1#0":["accum",[1,1]],"x1#1":null},"source":"fram1"}
+{"tag":"DataflowDecisionView","targets":{"1@const#0":["accum",[1,1]]},"source":"fram1"}
 ```
 
 In this case, the synthesis method can make a decision with different types: binding or dataflow. It is common to mix them during the synthesis process because we don't want to make unnecessary restrictions.
