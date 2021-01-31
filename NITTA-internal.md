@@ -405,7 +405,7 @@ Let see the dialog thread for the `counter.lua` example:
 
 ```console
 # Here we request all nodes from the root to the specific node. -3-4-3-2-0-1-0-0 - synthesis node id of the leaf.
-http get localhost:8080/node/-2-4-0-0-0-0-0-0/rootPath | jq  -r '.[].decision | "\(.)"'
+http get localhost:8080/node/-2-4-0-0-0-0-0-0/history | jq  -r '.[].decision | "\(.)"'
 {"function":{"fvHistory":[],"fvFun":"Loop (X 0.000000) (O [x1#0,x1#1]) (I x2#0)"},"tag":"BindDecisionView","pu":"fram1"}
 {"tag":"BreakLoopView","value":"0.000000","input":"x2#0","outputs":["x1#0","x1#1"]}
 {"function":{"fvHistory":[],"fvFun":"const(1.000000) = 1@const#0"},"tag":"BindDecisionView","pu":"fram1"}
