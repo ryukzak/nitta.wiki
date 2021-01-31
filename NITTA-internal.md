@@ -5,8 +5,7 @@ The central points in the project:
 - target processor architecture;
 - intermediate algorithm representation;
 - transport triggered behavior;
-- synthesis method.
-
+- synthesis process.
 
 ## Target processor architecture
 
@@ -435,3 +434,23 @@ $ http get localhost:8080/node/-2-4-0-0/subForest | jq  -r '.[].decision | "\(.)
 In this case, the synthesis method can make a decision with different types: binding or dataflow. It is common to mix them during the synthesis process because we don't want to make unnecessary restrictions.
 
 In a more user-friendly way, you can see and try that process inside UI. 
+
+#### Synthesis method
+A synthesis method is a method for synthesis tree exploration. It defines:
+
+- which nodes and in which order should be explored;
+- which nodes should not be explored.
+
+The best synthesis method should find a synthesis tree leaf with the shortest duration of the target computational process with a minimal number of explored nodes. How it implemented works?
+
+We can calculate many metrics for each node, and each edges depending on the target system model and specific decision. E.g.:
+
+- for binding options: how many alternative binding we have for the function (if we don't have alternatives, we can just bind);
+- for transport options: how many time we need to wait before we can transport the value;
+- etc.
+
+By the objective function, we can find the best decision for each node, and in theory, that decision sequence allows us to find the best leaf in the shortest time. For more detail, see `NITTA.Synthesis.Explore` and modules for each type of synthesis decisions: `NITTA.Synthesis.{Bind, Dataflow, etc.}`
+
+#### Time at compile-time and run-time
+
+TODO
