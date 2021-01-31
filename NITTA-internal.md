@@ -114,21 +114,21 @@ Initial DFG is a result of Lua source code translation. Transpiler uses the foll
 Usually, such graphs can not be executed due to cycles.
 
 ### Executable acyclic DFG
-To make DFG executable, we need to break all `loop` functions in the algorithm, make the graph acyclic. Of course, we don't forget the history of our `LoopIn` and `LoopOut` functions. That performing by a `BreakLoop` refactoring (we will return to it later).
+To make DFG executable, we need to break all `loop` functions in the algorithm, make the graph acyclic. Of course, we don't forget the history of our `LoopEnd` and `LoopBegin` functions. That performing by a `BreakLoop` refactoring (we will return to it later).
 
 The result is represented on the following scheme:
 
 ```text
-+------------------------+       x1#1  +------+       +-----------------------------------+
-| loopOut() = x1#1, x1#2 |------+----->| send |   /-->| loopIn(x2#1) pair out: x1#1, x1#2 |
-+------------------------+      |      +------+   |   +-----------------------------------+
-                                |                 |
-                            x1#2|             x2#1|
-                                |                 |
-                                v                 |
-+----------+   1#1   +-------------------+        |
-| const(1) |-------->| x1#2 + 1#0 = x2#1 |--------/
-+----------+         +-------------------+
++--------------------------+       x1#1  +------+       +-----------------------------------+
+| LoopBegin() = x1#1, x1#2 |------+----->| send |   /-->| LoopEnd(x2#1) pair out: x1#1, x1#2 |
++--------------------------+      |      +------+   |   +-----------------------------------+
+                                  |                 |
+                              x1#2|             x2#1|
+                                  |                 |
+                                  v                 |
++----------+    1#1    +-------------------+        |
+| const(1) |---------->| x1#2 + 1#0 = x2#1 |--------/
++----------+           +-------------------+
 ```
 
 We can describe a process of one computational cycle from the transport point of view. Let do it.
@@ -166,7 +166,7 @@ A target processor should repeat an algorithm infinite times, and usually, it is
 ][      +----------+      +-------------------+          ][      +----------+      +-------------------+          ][      ...
 ```
 
-We show `loopOut` and `loopIn` as the original `Loop` function. It is implemented:
+We show `LoopBegin` and `LoopEnd` as the original `Loop` function. It is implemented:
 
 - on intermediate level by metadata;
 - on target processor by PU internal implementation (e.g., in FRAM both parts are bound to the same memory cell).
@@ -382,13 +382,13 @@ Previously, we speak about unit model decisions, but we have refactoring, which 
 - what part of the target system model recognize refactoring necessities;
 - how unit models change (if necessary) after the synthesis method makes the decision.
 
-Let see what happens when we break the `Loop` function into `LoopOut` and `LoopIn.` It happens in few steps:
+Let see what happens when we break the `Loop` function into `LoopBegin` and `LoopEnd.` It happens in few steps:
 
 - The `Loop` function was bounded to `fram` and the specific memory cell inside it. The function can not be evaluated (be a source or a target for related values).
 - The `fram` model recognizes the possibility of `BreakLoop` refactoring and informs the synthesis method about it.
 - The synthesis method decides to break `Loop` function, after that:
   - The target system model receive the order and resend it to:
-    - Dataflow graph, which replace `Loop` function with `LoopOut` and `LoopIn` functions.
+    - Dataflow graph, which replace `Loop` function with `LoopBegin` and `LoopEnd` functions.
     - Network model, which resends it to `fram` model, which already knows about the `Loop` function.
       - `fram` model marks the specific memory cell that `Loop` was broken into two parts. After that, the model can provide options about related values sending or receiving.
 - The target system model contains a new state, where the `Loop` function was broken, and related values can be transferred.
