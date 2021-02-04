@@ -305,7 +305,20 @@ The main aim of a processor unit model is to teach NITTA how to use the processo
 
 "Ok. Here is my new state where I scheduled my computational process for receiving `1#0` from the value bus and sum it with the previous one after a short delay."
 
-"Good. What can you do from a transport point of view?"
+"Please, show me what a computational process you already schedule," the synthesis method asks.
+
+"No problem, I incrementally schedule my process after any your decision:"
+
+```console
+# Process steps:
+$ http get localhost:8080/node/-3-4-3-2-0-1-0/microarchitecture/accum/process | jq '.steps[] | "\(.pID), \(.pDesc)"' 
+"3, Instruction: Load False"
+"2, Endpoint: Target 1@const#0"
+"1, Instruction: ResetAndLoad False"
+"0, Endpoint: Target x1#0"
+```
+
+"Good. What can you do from a transport point of view?" the synthesis method asks.
 
 "Only one option: I can be a source for `x2#1`. What would you like?"
 
