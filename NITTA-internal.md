@@ -188,17 +188,27 @@ In the figure, you can see a computational process from the transport point of v
 
 ```text
                              Cycle 0                                   Cycle 1
-          ][--0----1----2----3----4----5----6----7--][--0----1----2----3----4----5----6----7--][...
+                             
+functions:         
+fram          <*******************> - LoopBegin                         <*******************> - LoopBegin
+fram          <********> - const(1)         <***> - LoopEnd             <********> - const(1)         <***> - LoopEnd
+spi                <***> - send                                              <***> - send
+accum              <****************************> - x1#2 + 1#0 = x2#1        <****************************> - x1#2 + 1#0 = x2#1
+
+          ][--0----1----2----3----4----5----6----7--]................[--0----1----2----3----4----5----6----7--][...
+          
 spi out:
-fram out:          **        *                               **        *
-accum out:         ||        |              *                ||        |              *
-                   ||        |              |                ||        |              |
-value bus:         ||        |              |                ||        |              |
-                   ||        |              |                ||        |              |
-accum in:      x1#1*|     1#1*              |           x1#1*||     1#1*              |
-fram in:            |                  x2#1 *                 |                  x2#1 *
-spi in:        x1#2 *                                    x1#2 *
+fram out:          **        *                                               **        *
+accum out:         ||        |              *                                ||        |              *
+                   ||        |              |                                ||        |              |
+value bus:         ||        |              |                                ||        |              |
+                   ||        |              |                                ||        |              |
+accum in:      x1#1*|     1#1*              |                           x1#1*||     1#1*              |
+fram in:            |                  x2#1 *                                 |                  x2#1 *
+spi in:        x1#2 *                                                    x1#2 *
 ```
+
+As you can see, in the "functions" part, we mark fram two times. That happens because we need to show parallel execution of several functions. You can also see the gap between cycles, and it doesn't have any semantic and is needed only for avoiding text collisions.
 
 So, software generation for a NITTA processor looks "simple". We need only:
 
