@@ -1,5 +1,3 @@
-# Demo: Teacup on DE0-nano with IMP (outdated)
-
 ## The test bench structure
 
 The test bench was designed with the following components:
