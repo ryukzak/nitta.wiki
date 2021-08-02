@@ -40,7 +40,7 @@ The specific configuration of PU set and buses we will call **microarchitecture*
                      [================================================] value bus
 ```
 
-Let see how it work on the example: counter. This program executes counter from zero, increases value one time per computational cycle, and sends it by SPI process unit outside of the processor (question about synchronization between computational and data transfer cycles was beyond the scope of this document).
+Let's see how it works on the example: counter. This program executes counter from zero, increases value one time per computational cycle, and sends it by SPI process unit outside of the processor (question about synchronization between computational and data transfer cycles was beyond the scope of this document).
 
 The following code implement counter on Lua:
 
@@ -130,7 +130,7 @@ The result is represented on the following scheme:
 +----------+           +-------------------+
 ```
 
-We can describe a process of one computational cycle from the transport point of view. Let do it.
+We can describe a process of one computational cycle from the transport point of view. Let's do it.
 
 | PC | Transport                    | Fram                  | Accum         | SPI           |
 |:---|:-----------------------------|:----------------------|:--------------|:--------------|
@@ -234,8 +234,8 @@ What do we need for a target processor synthesis, including software and hardwar
 
 We need as input data:
 
-- **algorithm** in intermediate representation with all knows functions;
-- **microarchitecture** of the target processor, which includes all necessary process units and bus configurations (this item is temporal input data; in the long term should be part of synthesis results).
+- **algorithm** in intermediate representation with all known functions;
+- **microarchitecture** of the target processor, which includes all necessary process units and bus configurations (this item is temporal input data; in the long term should be part of synthesis results). For now, microarchitecture configurations may be provided by file, you can see the example in `nitta/examples/microarch.toml`.
 
 We need as part of our synthesis tool:
 
@@ -248,6 +248,7 @@ We need as part of our synthesis tool:
 - **UI interface**, which allows our users to inspect the synthesis process or make it in a semiautomated manner.
 - **Verification subsystems**, which allows our user to do a functional simulation of the algorithm and compare expected behavior with logical simulation on RTL level.
 
+As a result of synthesis we will have set of **dump files**, some of which are **PU's configuration** and one is **microcode corresponded to description of computational process**.
 
 ### Target system model
 One of the features of NITTA is the complex behavior of process units. That means that we cannot use a simple solution like an equation system for describing PU. We need something more complicated and build for that imitational model of the target system, which can report to the synthesis method what it can do and apply selected decisions step by step.
@@ -421,7 +422,7 @@ You can touch `BreakLoop` and another refactoring by your self in our user inter
 ### Synthesis process
 As we early say, the synthesis method works with the target system model in dialog form. If we continue this metaphor, you can imagine a synthesis process like a dialog tree in game dev (but it is a real tree, not a graph). The dialog started with the target system model, where all functions from the dataflow graph bounded to the computational unit (network unit model).
 
-After that, we will start the dialog. In it, we can step back any time and select another reply option. Each **node** of our tree represented the target system model state, **edges** between them represent our replies (order or synthesis decision), ** leaves** represent the final stage of the synthesis (successful or failed). Selected replies define our future options.
+After that, we will start the dialog. In it, we can step back any time and select another reply option. Each **node** of our tree represents the target system model state (processor model + computational process description) with initial states of all PUs, **edges** between them represent our replies (order or synthesis decision), **leaves** represent the final stage of the synthesis (successful or failed). Selected replies define our future options.
 
 Let see the dialog thread for the `counter.lua` example:
 
