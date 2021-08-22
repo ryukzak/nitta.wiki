@@ -90,24 +90,24 @@ Let see how it works (you can see such graphs in NITTA UI in the more rounded fo
 Initial DFG is a result of Lua source code translation. Transpiler uses the following rules:
 
 - operators and function call translated to a node in DFG (except function with the `debug` prefix, which is not synthesizable and used for debugging);
-- all edges represent transferring values between functions (e.g., `x1` value transferred two times: as argument of `send` and as operand of `+`), so we need to create aliases for them in the following style `<original-name>#<usage-index>` (in our example: `x1` transforms into `x1#1` and `x1#2`, `x2` into `x2#1`);
-- all constant in the algorithm should be translated in a constant function (like `const(1)` with output `1#1`), multiple time used of constant should be merged (`1#1`, `1#2`...);
+- all edges represent transferring values between functions (e.g., `x1` value transferred two times: as argument of `send` and as operand of `+`), so we need to create aliases for them in the following style `<original-name>^<assign-index>#<access-index>` (in our example: `x1` transforms into `x1^0#0` and `x1^0#1`, `x2` into `x2^0#0`);
+- all constant in the algorithm should be translated in a constant function (like `const(1)` with output `!1#0`), multiple time used of constant should be merged (`!1#0`, `!1#1`...);
 - function arguments should be represented as a `loop` function with the initial value, provided, and consumed value at the beginning and end of a computational cycle consequence.
 
 ```text
-                /--------------------------------------\
-            x2#1|                                      |
-                v                                      |
-+-------------------------+       x1#1  +------+       |
-| loop(x2#1) = x1#1, x1#2 |------+----->| send |       |
-+-------------------------+      |      +------+       |
-                                 |                     |
-                             x1#2|                 x2#1|
-                                 |                     |
-                                 v                     |
-          +----------+ 1#1  +-------------------+      |
-          | const(1) |----->| x1#2 + 1#0 = x2#1 |------/
-          +----------+      +-------------------+
+                /---------------------------------------------\
+          x2^0#0|                                             |
+                v                                             |
++--------------------------------+     x1^0#0  +------+       |
+| loop(x2#^0#0) = x1^0#0, x1^0#1 |------+----->| send |       |
++--------------------------------+      |      +------+       |
+                                        |                     |
+                                  x1^0#1|               x2^0#0|
+                                        |                     |
+                                        v                     |
+          +----------+ !1#0 +------------------------+        |
+          | const(1) |----->| x1^0#1 + !1#0 = x2^0#0 |--------/
+          +----------+      +------------------------+
 ```
 
 Usually, such graphs can not be executed due to cycles.
@@ -118,30 +118,30 @@ To make DFG executable, we need to break all `loop` functions in the algorithm, 
 The result is represented on the following scheme:
 
 ```text
-+--------------------------+       x1#1  +------+       +------------------------------------+
-| LoopBegin() = x1#1, x1#2 |------+----->| send |   /-->| LoopEnd(x2#1) pair out: x1#1, x1#2 |
-+--------------------------+      |      +------+   |   +------------------------------------+
-                                  |                 |
-                              x1#2|             x2#1|
-                                  |                 |
-                                  v                 |
-+----------+    1#1    +-------------------+        |
-| const(1) |---------->| x1#2 + 1#0 = x2#1 |--------/
-+----------+           +-------------------+
++------------------------------+     x1^0#0  +------+        +------------------------------------------+
+| LoopBegin() = x1^0#0, x1^0#1 |------+----->| send |    /-->| LoopEnd(x2^0#0) pair out: x1^0#0, x1^0#1 |
++------------------------------+      |      +------+    |   +------------------------------------------+
+                                      |                  |
+                                x1^0#1|            x2^0#0|
+                                      |                  |
+                                      v                  |
++----------+    !1#0   +------------------------+        |
+| const(1) |---------->| x1^0#1 + !1#0 = x2^0#0 |--------/
++----------+           +------------------------+
 ```
 
 We can describe a process of one computational cycle from the transport point of view. Let's do it.
 
-| PC | Transport                    | Fram                  | Accum         | SPI           |
-|:---|:-----------------------------|:----------------------|:--------------|:--------------|
-| 0  |                              |                       |               |               |
-| 1  | `x1`: Fram -> { SPI, Accum } | Source `x1#1`, `x1#2` | Target `x1#2` | Target `x1#1` |
-| 2  |                              |                       |               |               |
-| 3  | `1#1`: Fram -> Accum         | Source `1#1`          | Target `1#1`  |               |
-| 4  |                              |                       |               |               |
-| 5  |                              |                       |               |               |
-| 6  | `x2#1`: Accum -> Fram        | Target `x2#1`         | Source `x2#1` |               |
-| 7  |                              |                       |               |               |
+| PC | Transport                    | Fram                      | Accum           | SPI               |
+|:---|:-----------------------------|:--------------------------|:----------------|:------------------|
+| 0  |                              |                           |                 |                   |
+| 1  | `x1`: Fram -> { SPI, Accum } | Source `x1^0#0`, `x1^0#1` | Target `x1^0#1` | Target `x1^0#1`   |
+| 2  |                              |                           |                 |                   |
+| 3  | `1`: Fram -> Accum           | Source `!1#0`             | Target `!1#0`   |                   |
+| 4  |                              |                           |                 |                   |
+| 5  |                              |                           |                 |                   |
+| 6  | `x2`: Accum -> Fram          | Target `x2^0#0`           | Source `x2^0#0` |                   |
+| 7  |                              |                           |                 |                   |
 
 Right now, you can compare this table and table with PU instructions and see their consistency. PU receives the instruction for performing the necessary computational process from the dataflow point of view. In the next section, we show how the computational process happens across many cycles. How `Loop` function work.
 
@@ -153,16 +153,16 @@ A target processor should repeat an algorithm infinite times, and usually, it is
 ```text
                            Cycle 0                                                  Cycle 1
 
-][----------------------+       x1#1  +------+       +---][----------------------+       x1#1  +------+       +---][------...
-][op(x2#1) = x1#1, x1#2 |------+----->| send |   /-->| lo][op(x2#1) = x1#1, x1#2 |------+----->| send |   /-->| lo][op(x2#...
-][----------------------+      |      +------+   |   +---][----------------------+      |      +------+   |   +---][------...
-][                             |                 |       ][                             |                 |       ][      ...
-][                         x1#2|             x2#1|       ][                         x1#2|             x2#1|       ][      ...
-][                             |                 |       ][                             |                 |       ][      ...
-][                             v                 |       ][                             v                 |       ][      ...
-][      +----------+ 1#1  +-------------------+  |       ][      +----------+ 1#1  +-------------------+  |       ][      ...
-][      | const(1) |----->| x1#2 + 1#0 = x2#1 |--/       ][      | const(1) |----->| x1#2 + 1#0 = x2#1 |--/       ][      ...
-][      +----------+      +-------------------+          ][      +----------+      +-------------------+          ][      ...
+][----------------------------+  x1^0#0  +------+      +---][----------------------------+  x1^0#0  +------+       +---][------...
+][op(x2^0#0) = x1^0#0, x1^0#1 |---+----->| send |  /-->| lo][op(x2^0#0) = x1^0#0, x1^0#1 |---+----->| send |   /-->| lo][op(x2#...
+][----------------------------+   |      +------+  |   +---][----------------------------+   |      +------+   |   +---][------...
+][                                |                |       ][                                |                 |       ][      ...
+][                          x1^0#1|          x2^0#0|       ][                          x1^0#1|           x2^0#0|       ][      ...
+][                                |                |       ][                                |                 |       ][      ...
+][                                v                |       ][                                v                 |       ][      ...
+][  +----------+ !1#0  +------------------------+  |       ][  +----------+ !1#0 +------------------------+    |       ][      ...
+][  | const(1) |------>| x1^0#1 + !1#0 = x2^0#0 |--/       ][  | const(1) |----->| x1^0#1 + !1#0 = x2^0#0 |----/       ][      ...
+][  +----------+       +------------------------+          ][  +----------+      +------------------------+            ][      ...
 ```
 
 We show `LoopBegin` and `LoopEnd` as the original `Loop` function. It is implemented:
@@ -190,22 +190,22 @@ In the figure, you can see a computational process from the transport point of v
                              Cycle 0                                   Cycle 1
                              
 functions:         
-fram          <*******************> - LoopBegin                         <*******************> - LoopBegin
-fram          <********> - const(1)         <***> - LoopEnd             <********> - const(1)         <***> - LoopEnd
-spi                <***> - send                                              <***> - send
-accum              <****************************> - x1#2 + 1#0 = x2#1        <****************************> - x1#2 + 1#0 = x2#1
+fram          <*******************> - LoopBegin                              <*******************> - LoopBegin
+fram          <********> - const(1)         <***> - LoopEnd                  <********> - const(1)         <***> - LoopEnd
+spi                <***> - send                                                   <***> - send
+accum              <****************************> - x1^0#1 + !1#0 = x2^0#0        <****************************> - x1^0#1 + !1#0 = x2^0#0
 
-          ][--0----1----2----3----4----5----6----7--]................[--0----1----2----3----4----5----6----7--][...
+          ][--0----1----2----3----4----5----6----7--].....................[--0----1----2----3----4----5----6----7--][...
           
 spi out:
-fram out:          **        *                                               **        *
-accum out:         ||        |              *                                ||        |              *
-                   ||        |              |                                ||        |              |
-value bus:         ||        |              |                                ||        |              |
-                   ||        |              |                                ||        |              |
-accum in:      x1#1*|     1#1*              |                           x1#1*||     1#1*              |
-fram in:            |                  x2#1 *                                 |                  x2#1 *
-spi in:        x1#2 *                                                    x1#2 *
+fram out:          **        *                                                    **        *
+accum out:         ||        |              *                                     ||        |              *
+                   ||        |              |                                     ||        |              |
+value bus:         ||        |              |                                     ||        |              |
+                   ||        |              |                                     ||        |              |
+accum in:    x1^0#0*|    !1#0*              |                               x1^0#0*|    !1#0*              |
+fram in:            |                x2^0#0 *                                      |                x2^0#0 *
+spi in:      x1^0#1 *                                                       x1^0#1 *
 ```
 
 As you can see, in the "functions" part, we mark fram two times. That happens because we need to show parallel execution of several functions. You can also see the gap between cycles, and it doesn't have any semantic and is needed only for avoiding text collisions.
@@ -218,16 +218,16 @@ So, software generation for a NITTA processor looks "simple". We need only:
 
 After that, we will receive something like you can see in the table. In the next section, we will try to explain how it happens.
 
-| PC | Transport (CT)               | Fram (CT)             | Fram (RT)     | Accum (CT)    | Accum (RT)         | SPI (CT)      | SPI (RT) |
-|:---|:-----------------------------|:----------------------|:--------------|:--------------|:-------------------|:--------------|:---------|
-| 0  |                              |                       | PrepareRead 1 |               | Nop                |               | Nop      |
-| 1  | `x1`: Fram -> { SPI, Accum } | Source `x1#1`, `x1#2` | Nop           | Target `x1#2` | ResetAndLoad False | Target `x1#1` | Sending  |
-| 2  |                              |                       | PrepareRead 0 |               | Nop                |               | Nop      |
-| 3  | `1#1`: Fram -> Accum         | Source `1#1`          | Nop           | Target `1#1`  | Load False         |               | ″        |
-| 4  |                              |                       | ″             |               | Nop                |               | ″        |
-| 5  |                              |                       | ″             |               | Out                |               | ″        |
-| 6  | `x2#1`: Accum -> Fram        | Target `x2#1`         | Write 1       | Source `x2#1` | Nop                |               | ″        |
-| 7  |                              |                       | Nop           |               | ″                  |               | ″        |
+| PC | Transport (CT)           | Fram (CT)               | Fram (RT)     | Accum (CT)     | Accum (RT)         | SPI (CT)       | SPI (RT)|
+|:---|:-------------------------|:------------------------|:--------------|:---------------|:-------------------|:---------------|:--------|
+| 0  |                          |                         | PrepareRead 1 |                | Nop                |                | Nop     |
+| 1  | `x1`:Fram -> {SPI,Accum} | Source `x1^0#0`,`x1^0#1`| Nop           | Target `x1^0#1`| ResetAndLoad False | Target `x1^0#0`| Sending |
+| 2  |                          |                         | PrepareRead 0 |                | Nop                |                | Nop     |
+| 3  | `1` :Fram -> Accum       | Source `!1#0`           | Nop           | Target `!1#0`  | Load False         |                | ″       |
+| 4  |                          |                         | ″             |                | Nop                |                | ″       |
+| 5  |                          |                         | ″             |                | Out                |                | ″       |
+| 6  | `x2`:Accum -> Fram       | Target `x2^0#0`         | Write 1       | Source `x2^0#0`| Nop                |                | ″       |
+| 7  |                          |                         | Nop           |                | ″                  |                | ″       |
 
 ## Synthesis process
 What do we need for a target processor synthesis, including software and hardware?
@@ -286,25 +286,25 @@ The main aim of a processor unit model is to teach NITTA how to use the processo
 
 "No."
 
-"Can you execute `x1#2 + 1#0 = x2#1`?"
+"Can you execute `x1^0#1 + !1#0 = x2^0#0`?"
 
 "I afraid you don't ask it. Yes. Here is my new state, where I bounded the function and prepared to its execution."
 
 "Good, I agree," the method says because it doesn't have any alternative. "What can you do from a transport point?"
 
-"Only two options: 1) I can be a target for `x1#2`; 2) I can be a target for `1#0`. What would you like to select?"
+"Only two options: 1) I can be a target for `x1^0#1`; 2) I can be a target for `!1#0`. What would you like to select?"
 
-"Okey, let be a target for `x1#2`." Of course, the synthesis method can make a different decision too.
+"Okey, let be a target for `x1^0#1`." Of course, the synthesis method can make a different decision too.
 
-"Ok. Here is my new state where I scheduled my computational process for receiving `x1#2` from the value bus."
+"Ok. Here is my new state where I scheduled my computational process for receiving `x1^0#1` from the value bus."
 
 "Good, I agree. What can you do from a transport point of view?"
 
-"Only one option: I can be a target for `1#0`. What would you like?"
+"Only one option: I can be a target for `!1#0`. What would you like?"
 
-"Okey, let be a target for `1#0`."
+"Okey, let be a target for `!1#0`."
 
-"Ok. Here is my new state where I scheduled my computational process for receiving `1#0` from the value bus and sum it with the previous one after a short delay."
+"Ok. Here is my new state where I scheduled my computational process for receiving `!1#0` from the value bus and sum it with the previous one after a short delay."
 
 "Please, show me what a computational process you already schedule," the synthesis method asks.
 
@@ -314,18 +314,18 @@ The main aim of a processor unit model is to teach NITTA how to use the processo
 # Process steps:
 $ http get localhost:8080/node/-3-4-3-2-0-1-0/microarchitecture/accum/process | jq '.steps[] | "\(.pID), \(.pDesc)"' 
 "3, Instruction: Load False"
-"2, Endpoint: Target 1@const#0"
+"2, Endpoint: Target !1#0"
 "1, Instruction: ResetAndLoad False"
-"0, Endpoint: Target x1#0"
+"0, Endpoint: Target x1^0#1"
 ```
 
 "Good. What can you do from a transport point of view?" the synthesis method asks.
 
-"Only one option: I can be a source for `x2#1`. What would you like?"
+"Only one option: I can be a source for `x2^0#0`. What would you like?"
 
-"Great. Let be a source for `x2#1`."
+"Great. Let be a source for `x2^0#0`."
 
-"Ok. Here is my new state where I scheduled my computational process for sending `x2#1` to the value bus."
+"Ok. Here is my new state where I scheduled my computational process for sending `x2^0#0` to the value bus."
 
 "Excellent. What can you do?"
 
@@ -343,13 +343,13 @@ $ stack build --fast nitta:nitta && stack exec nitta -- -t=fx32.32 examples/coun
 ```console
 # Process steps:
 $ http get localhost:8080/node/-3-4-3-2-0-1-0-0/microarchitecture/accum/process | jq '.steps[] | "\(.pID), \(.pDesc)"'
-"6, Intermediate: +x1#0 +1@const#0 = x2#0;"
+"6, Intermediate: +x1^0#1 + !1#0 = x2^0#0;"
 "5, Instruction: Out"
-"4, Endpoint: Source x2#0"
+"4, Endpoint: Source x2^0#0"
 "3, Instruction: Load False"
-"2, Endpoint: Target 1@const#0"
+"2, Endpoint: Target !1#0"
 "1, Instruction: ResetAndLoad False"
-"0, Endpoint: Target x1#0"
+"0, Endpoint: Target x1^0#1"
 ```
 
 ```console
@@ -363,7 +363,7 @@ $ http get localhost:8080/node/-3-4-3-2-0-1-0-0/microarchitecture/accum/process 
 "up: 0, down: 1"
 ```
 
-"And a little explanation about vertical relationships," the model says, "When I was scheduling my computational process, I note all that I know about my activities. For example, when you order me to be an `x2#0` source (4), I schedule instruction `Out` (5) for it. Also, I mark the relationship between the intermediate level (function) and all my endpoint roles (6 and 4, 2, 0). Am I not a good and pedantic model?"
+"And a little explanation about vertical relationships," the model says, "When I was scheduling my computational process, I note all that I know about my activities. For example, when you order me to be an `x2^0#0` source (4), I schedule instruction `Out` (5) for it. Also, I mark the relationship between the intermediate level (function) and all my endpoint roles (6 and 4, 2, 0). Am I not a good and pedantic model?"
 
 Let stop that role game and return to the normal narrative. It is the correct description of the synthesis method's internal process on the conceptual level. Of course, a real interaction with a PU model much more complicated: 
 
@@ -386,7 +386,7 @@ A network unit model is very similar to a processor unit model. It can answer th
 
 2. What value can be transferred by the network, or, more correctly, what variables with the same value can be transferred?
 
-   This is works a little bit more complicated. The model collects all information about data transfers from processor units and finds an intersection between possible sources and targets. If something matches - we have an option about data transfers by the network. E.g., `fram` can be a source of `x1#1` and `x1#2`, `accum` can be a target of `x1#2`, and `spi` can be a target of `x1#1`, so we can have the following transfer options (for more details see `NITTA.Model.Problems.Dataflow`):
+   This is works a little bit more complicated. The model collects all information about data transfers from processor units and finds an intersection between possible sources and targets. If something matches - we have an option about data transfers by the network. E.g., `fram` can be a source of `x1^0#0` and `x1^0#1`, `accum` can be a target of `x1^0#1`, and `spi` can be a target of `x1^0#0`, so we can have the following transfer options (for more details see `NITTA.Model.Problems.Dataflow`):
    
    - `Fram -> { SPI }`;
    - `Fram -> { Accum }`;
@@ -429,14 +429,14 @@ Let see the dialog thread for the `counter.lua` example:
 ```console
 # Here we request all nodes from the root to the specific node. -3-4-3-2-0-1-0-0 - synthesis node id of the leaf.
 http get localhost:8080/node/-2-4-0-0-0-0-0-0/history | jq  -r '.[].decision | "\(.)"'
-{"function":{"fvHistory":[],"fvFun":"Loop (X 0.000000) (O [x1#0,x1#1]) (I x2#0)"},"tag":"BindDecisionView","pu":"fram1"}
-{"tag":"BreakLoopView","value":"0.000000","input":"x2#0","outputs":["x1#0","x1#1"]}
-{"function":{"fvHistory":[],"fvFun":"const(1.000000) = 1@const#0"},"tag":"BindDecisionView","pu":"fram1"}
-{"function":{"fvHistory":[],"fvFun":"x1#0 + 1@const#0 = x2#0"},"tag":"BindDecisionView","pu":"accum"}
-{"function":{"fvHistory":[],"fvFun":"send(x1#1)"},"tag":"BindDecisionView","pu":"spi"}
-{"tag":"DataflowDecisionView","targets":{"x1#0":["accum",[1,1]],"x1#1":["spi",[1,1]]},"source":"fram1"}
-{"tag":"DataflowDecisionView","targets":{"1@const#0":["accum",[3,3]]},"source":"fram1"}
-{"tag":"DataflowDecisionView","targets":{"x2#0":["fram1",[6,6]]},"source":"accum"}
+{"function":{"fvHistory":[],"fvFun":"Loop (X 0.000000) (O [x1^0#0,x1^0#1]) (I x2^0#0)"},"tag":"BindDecisionView","pu":"fram1"}
+{"tag":"BreakLoopView","value":"0.000000","input":"x2^0#0","outputs":["x1^0#0","x1^0#1"]}
+{"function":{"fvHistory":[],"fvFun":"const(1.000000) = !1#0"},"tag":"BindDecisionView","pu":"fram1"}
+{"function":{"fvHistory":[],"fvFun":"x1^0#0 + !1#0 = x2^0#0"},"tag":"BindDecisionView","pu":"accum"}
+{"function":{"fvHistory":[],"fvFun":"send(x1^0#1)"},"tag":"BindDecisionView","pu":"spi"}
+{"tag":"DataflowDecisionView","targets":{"x1^0#0":["accum",[1,1]],"x1^0#1":["spi",[1,1]]},"source":"fram1"}
+{"tag":"DataflowDecisionView","targets":{"!1#0":["accum",[3,3]]},"source":"fram1"}
+{"tag":"DataflowDecisionView","targets":{"x2^0#0":["fram1",[6,6]]},"source":"accum"}
 ```
 
 As you can see, in 1-2 lines, we bound and prepare the `Loop` function.  In 3-5 lines, we bound `Constant`, `+` and `Send` functions. On the rest lines, we schedule the computational process as a sequence of data transfers by the network. For any node, we can request all available replays:
@@ -450,9 +450,9 @@ As expected, we don't have any options to say at the leaf node because the synth
 
 ```console
 $ http get localhost:8080/node/-2-4-0-0/subForest | jq  -r '.[].decision | "\(.)"' 
-{"function":{"fvHistory":[],"fvFun":"send(x1#1)"},"tag":"BindDecisionView","pu":"spi"}
-{"tag":"DataflowDecisionView","targets":{"x1#0":["accum",[1,1]],"x1#1":null},"source":"fram1"}
-{"tag":"DataflowDecisionView","targets":{"1@const#0":["accum",[1,1]]},"source":"fram1"}
+{"function":{"fvHistory":[],"fvFun":"send(x1^0#1)"},"tag":"BindDecisionView","pu":"spi"}
+{"tag":"DataflowDecisionView","targets":{"x1^0#0":["accum",[1,1]],"x1^0#1":null},"source":"fram1"}
+{"tag":"DataflowDecisionView","targets":{"!1#0":["accum",[1,1]]},"source":"fram1"}
 ```
 
 In this case, the synthesis method can make a decision with different types: binding or dataflow. It is common to mix them during the synthesis process because we don't want to make unnecessary restrictions.
