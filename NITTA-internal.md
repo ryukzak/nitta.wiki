@@ -478,3 +478,84 @@ By the objective function, we can find the best decision for each node, and in t
 #### Time at compile-time and run-time
 
 TODO
+
+
+
+## If-Statement
+
+### Via Multiplexor
+
+All data should be calculated as a normal, but we selectly only needed value via specialized functoin `mux`.
+
+Dataflow graph:
+
+<img src="https://github.com/ryukzak/nitta/assets/214731/c70cf229-2fc0-47aa-8f70-e829ebe5c8f8" height="400" />
+
+One of the possible computatinal processes:
+
+``` text
+f1, f2, f3, pred -- evaluated functions with ready to send results.
+f6 and f5 execute on the same PU, so we can't send a to f6 before f5 execution.
+
+0    | a:   f1   -> f4      |               
+1    | b:   f1   -> f4, f5  |  f4        
+2    | c:   f2   -> f5      |  :   f5
+3    | d:   f3   -> f8      |  :   :
+4    | sel: pred -> mux     |  :   :
+5    | e1:  f5   -> mux     |  :   v
+6    | e2:  f4   -> mux     |  v        mux    
+7    | d:   f3   -> f8      |           :            f8
+8    | e:   mux  -> f6, f7  |           v        f7  :
+9    | a:   f1   -> f6      |               f6   :   :
+10   |                      |               :    :   :
+
+f6, f7, f8 -- executed functions and they will finish soon...
+```
+Pros:
+
+- Simple to implement.
+- Acceptable for the most application cases.
+
+Cons:
+
+- IO can't be in conditional branches.
+- Worse than worse case scenarios.
+- It is not a real if-statement with jumps, so it has a fundumental restrictions on model of computations.
+
+# Real If Statement
+
+Dataflow graph:
+
+<img src="https://github.com/ryukzak/nitta/assets/214731/43ff2184-780b-41c4-b08a-89b028903cb4" height="400" />
+
+One of the possible computatinal processes:
+
+``` text
+f1, f2, f3, pred -- evaluated functions with ready to send results.
+CU -- control unit process unit, which should make decision on control flow.
+
+
+0                                #  sel: pred -> CU  |             #                                   
+                     sel == 0    #                   |             #    sel == 1                       
+1       b: f1 -> f4       |      #                   |             #  b:   f1   -> f5      |           
+2       a: f1 -> f4       |  f4  #                   |             #  c:   f2   -> f5      |  f5       
+3                         |  :   #  d:   f3   -> f8  |  f8         #                       |  :        
+4                         |  :   #                   |  :          #                       |  :        
+5                         |  :   #                   |  :          #                       |  .        
+6                         |  :   #                   |  :          #                       |  .        
+7       e: f4 -> f6, f7   |  v   #                   |  :  f7      #   e:   f5  -> f6, f7  |  v        
+                                 #                   |  :  :       #                                   
+8                                #  a:   f1   -> f6  |  :  :   f6  #                                   
+9                                #                   |  :  :   :   #                                   
+
+f6, f7, f8 -- executed functions and they will finish soon...
+```
+
+Pros:
+
+- Worse case scenarios.
+- Open way toward Turing-complete computations.
+
+Cons:
+
+- Very hard to understand and implement.
